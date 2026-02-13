@@ -1,0 +1,1 @@
+const sequelize = require('./config/db'); const Order = require('./models/Order'); (async () => { await sequelize.authenticate(); console.log('Connected'); const tableInfo = await sequelize.getQueryInterface().describeTable('orders'); console.log('Columns:', Object.keys(tableInfo)); console.log('paymentReference:', tableInfo.paymentReference); process.exit(0); })();

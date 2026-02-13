@@ -1,0 +1,1 @@
+const sequelize = require('./config/db'); (async () => { await sequelize.authenticate(); const [results] = await sequelize.query("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'orders'::regclass;"); console.log(results); process.exit(0); })();
