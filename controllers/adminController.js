@@ -10,7 +10,8 @@ const Order = require("../models/Order");
 const OrderItem = require("../models/OrderItem");
 const Review = require("../models/Review");
 const sequelize = require("../config/db");
-const { Op, where } = require("sequelize");
+const Sequelize = require("sequelize");
+const { Op, where } = Sequelize;
 const Seller = require("../models/Seller");
 
 // ✅ Register Admin
@@ -70,6 +71,12 @@ exports.getDashboard = async (req, res) => {
       totalProducts,
       totalOrders,
       totalSellers,
+      // Calculate total settlements (simplified mainly for overview)
+      // Note: Ideally use a separate aggregate query for performance if dataset is large
+      // For now, we can skip complex calculation here or add a quick sum if needed.
+      // Let's just return 0 or implement a quick sum of delivered orders - returns.
+      // Given the complexity of getSellerSettlements logic, let's keep dashboard simple for now
+      // and maybe just add a card that navigates to settlements.
     });
   } catch (error) {
     console.error("Error in getDashboard:", error);
@@ -394,7 +401,106 @@ exports.getProductsBySellerId = async (req, res) => {
 
     res.json(products);
   } catch (err) {
-    console.error("Error in getProductsBySellerId:", err);
     res.status(500).json({ error: "Error fetching products" });
+  }
+};
+
+// 6. Seller Settlements (Financial Summary)
+exports.getSellerSettlements = async (req, res) => {
+  try {
+    const sellers = await Seller.findAll({
+      attributes: ['id', 'name', 'businessName', 'email', 'phone'],
+      order: [['name', 'ASC']]
+    });
+
+    const settlements = await Promise.all(sellers.map(async (seller) => {
+      // 1. Total Delivered Orders
+      const deliveredItems = await OrderItem.findAll({
+        where: { status: 'Delivered' },
+        include: [{
+          model: Product,
+          as: 'product',
+          where: { sellerId: seller.id },
+          attributes: []
+        }],
+        attributes: [
+          [Sequelize.fn('count', Sequelize.col('OrderItem.id')), 'count'],
+          [Sequelize.fn('sum', Sequelize.col('totalPrice')), 'revenue'] // item price * quantity
+        ],
+        raw: true
+      });
+
+      const totalDeliveredCount = parseInt(deliveredItems[0].count || 0);
+      const totalRevenue = parseFloat(deliveredItems[0].revenue || 0);
+
+      // 2. Total Returns
+      // Assuming returns are tracked in Return model linked to OrderItem
+      const returnItems = await require("../models/Return").findAll({
+        include: [{
+          model: OrderItem,
+          as: 'orderItem',
+          attributes: [],
+          required: true,
+          include: [{
+            model: Product,
+            as: 'product',
+            where: { sellerId: seller.id },
+            attributes: []
+          }]
+        }],
+        attributes: [
+          [Sequelize.fn('count', Sequelize.col('Return.id')), 'count']
+        ],
+        raw: true
+      });
+
+      // To get return value, we might need a separate query or join if Return doesn't store value directly
+      // Better to sum OrderItem.totalPrice for items that have a return
+      const returnedValueParams = await OrderItem.findAll({
+        include: [
+          {
+            model: Product,
+            as: 'product',
+            where: { sellerId: seller.id },
+            attributes: []
+          },
+          {
+            model: require("../models/Return"),
+            as: 'returns',
+            required: true, // Only items with returns
+            attributes: []
+          }
+        ],
+        attributes: [
+          [Sequelize.fn('sum', Sequelize.col('totalPrice')), 'returnValue']
+        ],
+        raw: true
+      });
+
+      const totalReturnCount = parseInt(returnItems[0]?.count || 0);
+      const totalReturnValue = parseFloat(returnedValueParams[0]?.returnValue || 0);
+
+      // 3. Net Payable
+      // Simple logic: Revenue - Returns (You might want to deduct platform fees here later)
+      const netPayable = totalRevenue - totalReturnValue;
+
+      return {
+        sellerId: seller.id,
+        sellerName: seller.name,
+        businessName: seller.businessName,
+        email: seller.email,
+        phone: seller.phone,
+        totalDeliveredOrders: totalDeliveredCount,
+        totalRevenue: totalRevenue,
+        totalReturns: totalReturnCount,
+        totalReturnValue: totalReturnValue,
+        netPayable: netPayable > 0 ? netPayable : 0
+      };
+    }));
+
+    res.json(settlements);
+  } catch (error) {
+    console.error("Error in getSellerSettlements:", error);
+    res.status(500).json({ error: "Server error fetching settlements" });
   }
 };

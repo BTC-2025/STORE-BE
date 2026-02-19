@@ -1,6 +1,24 @@
 
 const User = require("../models/User");
 const Review = require("../models/Review");
+const Product = require("../models/Product");
+
+// Helper to update product average rating
+const updateProductRating = async (productId) => {
+  try {
+    const result = await Review.findAll({
+      where: { productId },
+      attributes: [
+        [Review.sequelize.fn("AVG", Review.sequelize.col("rating")), "averageRating"]
+      ]
+    });
+
+    const averageRating = parseFloat(result[0].dataValues.averageRating || 0);
+    await Product.update({ averageRating }, { where: { id: productId } });
+  } catch (error) {
+    console.error("Error updating product rating:", error);
+  }
+};
 
 
 exports.createReview = async (req, res) => {
@@ -26,6 +44,9 @@ exports.createReview = async (req, res) => {
     });
 
     res.json({ message: "Review added successfully", review });
+
+    // Sync rating
+    await updateProductRating(productId);
 
   } catch (error) {
     console.error("Error in createReview:", error);
@@ -65,7 +86,7 @@ exports.getReviewsByUser = async (req, res) => {
       include: [
         {
           model: User,
-          as: "user", 
+          as: "user",
           attributes: ["id", "name", "email"], // only fetch what’s needed
         },
       ],
@@ -91,6 +112,9 @@ exports.updateReview = async (req, res) => {
     await review.save();
 
     res.json({ message: "Review updated successfully", review });
+
+    // Sync rating
+    await updateProductRating(review.productId);
   } catch (error) {
     console.error("Error in updateReview:", error);
     res.status(500).json({ error: "Server error" });
@@ -104,8 +128,12 @@ exports.deleteReview = async (req, res) => {
     const review = await Review.findByPk(id);
     if (!review) return res.status(404).json({ error: "Review not found" });
 
+    const productId = review.productId;
     await review.destroy();
     res.json({ message: "Review deleted successfully" });
+
+    // Sync rating
+    await updateProductRating(productId);
   } catch (error) {
     console.error("Error in deleteReview:", error);
     res.status(500).json({ error: "Server error" });

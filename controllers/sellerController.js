@@ -5,6 +5,7 @@ const Product = require("../models/Product.js");
 const { Op, fn, col, literal, where } = require("sequelize");
 const Order = require("../models/Order.js");
 const OrderItem = require("../models/OrderItem.js");
+const User = require("../models/User.js");
 const { Sequelize } = require("../config/db.js");
 const moment = require("moment");
 const Return = require("../models/Return.js");
@@ -249,12 +250,24 @@ exports.getOrderedItemsBySeller = async (req, res) => {
         {
           model: Order,
           as: "order",
-          attributes: ["id", "totalAmount", "createdAt", "userId"]
+          attributes: ["id", "totalAmount", "finalAmount", "taxAmount", "deliveryCharge", "createdAt", "userId", "status", "paymentStatus", "paymentMethod", "shippingAddress"],
+          include: [
+            {
+              model: User,
+              as: "user",
+              attributes: ["id", "name", "email", "phoneNumber"]
+            }
+          ]
+        },
+        {
+          model: require("../models/Return"),
+          as: "returns"
         }
       ],
       order: [["createdAt", "DESC"]] // latest first
     });
 
+    console.log("Debug: Ordered Items Sample:", orderedItems.length > 0 ? JSON.stringify(orderedItems[0].order, null, 2) : "No items");
     res.json(orderedItems);
   } catch (err) {
     console.error("Get Ordered Items Error:", err);

@@ -13,6 +13,7 @@ exports.createProduct = async (req, res) => {
 
     const productsData = req.body.map(product => ({
       ...product,
+      gstPercent: product.gstPercent || 18,
       sellerId
     }));
 
@@ -29,36 +30,36 @@ exports.createProduct = async (req, res) => {
 // 📦 Get All Products (public)
 exports.getAllProducts = async (req, res) => {
   try {
-      const { mode } = req.query;
-      // mode = all | byDiscount | highestDiscount
+    const { mode } = req.query;
+    // mode = all | byDiscount | highestDiscount
 
-      let whereClause = { isDeleted: false };
-      let order = [["createdAt", "DESC"]];
-      let limit;
+    let whereClause = { isDeleted: false };
+    let order = [["createdAt", "DESC"]];
+    let limit;
 
-      if (mode === "byDiscount") {
-        // Sort all products by discount value (highest first)
-        order = [["discount", "DESC"]];
-      }
-
-      if (mode === "highestDiscount") {
-        // Get only the single highest discounted product
-        order = [["discount", "DESC"]];
-        limit = 5;
-      }
-
-      const products = await Product.findAll({
-        where: whereClause,
-        order,
-        limit
-      });
-
-      res.json(products);
-    } catch (err) {
-      console.error("Error fetching products:", err);
-      res.status(500).json({ error: err.message });
+    if (mode === "byDiscount") {
+      // Sort all products by discount value (highest first)
+      order = [["discount", "DESC"]];
     }
-  };
+
+    if (mode === "highestDiscount") {
+      // Get only the single highest discounted product
+      order = [["discount", "DESC"]];
+      limit = 5;
+    }
+
+    const products = await Product.findAll({
+      where: whereClause,
+      order,
+      limit
+    });
+
+    res.json(products);
+  } catch (err) {
+    console.error("Error fetching products:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
 
 
 exports.getProductById = async (req, res) => {
@@ -288,7 +289,7 @@ exports.getTopRatedBySubCategory = async (req, res) => {
         subcategory: { [Op.iLike]: subcategory }, // case-insensitive
         isDeleted: false
       },
-      order: [["rating", "DESC"]], // highest rating first
+      order: [["averageRating", "DESC"]], // highest rating first
       limit: 5 // adjust number of results
     });
 

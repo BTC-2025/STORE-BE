@@ -18,11 +18,15 @@ const Product = sequelize.define('Product', {
   price: { type: DataTypes.FLOAT, allowNull: false },
   stock: { type: DataTypes.INTEGER, allowNull: false },
   sku: { type: DataTypes.STRING, allowNull: true, unique: true },
-   tagline: { 
+  tagline: {
     type: DataTypes.ARRAY(DataTypes.STRING), // Postgres
     allowNull: true
   },
   category: { type: DataTypes.STRING, allowNull: false },
+  gstPercent: {
+    type: DataTypes.FLOAT,
+    defaultValue: 18
+  },
   brandId: {
     type: DataTypes.INTEGER,
     allowNull: true,
@@ -31,9 +35,9 @@ const Product = sequelize.define('Product', {
       key: 'id'
     }
   }
-,
+  ,
   subcategory: { type: DataTypes.STRING, allowNull: true },
-  discount:{type:DataTypes.INTEGER,defaultValue:0},
+  discount: { type: DataTypes.INTEGER, defaultValue: 0 },
   isAvailable: { type: DataTypes.BOOLEAN, defaultValue: true },
   viewCount: { type: DataTypes.INTEGER, defaultValue: 0 },
   soldCount: { type: DataTypes.INTEGER, defaultValue: 0 },
@@ -48,7 +52,7 @@ const Product = sequelize.define('Product', {
       model: "sellers",
       key: "id"
     }
-}
+  }
 
 
 }, {

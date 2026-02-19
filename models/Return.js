@@ -24,10 +24,14 @@ const Return = sequelize.define("Return", {
     }
   },
   status: {
-    type: DataTypes.ENUM("Pending", "Approved", "Rejected", "Completed"),
+    type: DataTypes.ENUM("Pending", "Approved", "Rejected", "Refund Initiated", "Completed"),
     defaultValue: "Pending"
   },
   reason: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  sellerComment: {
     type: DataTypes.TEXT,
     allowNull: true
   }

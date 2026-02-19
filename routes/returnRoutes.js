@@ -6,10 +6,10 @@ const controller = require("../controllers/returnController");
 router.post("/create", controller.createReturn);
 
 // Get all returns (admin) OR user returns (?userId=5)
+router.get("/all", controller.getAllReturn);
 router.get("/:id", controller.getReturnsById);
 
 router.put("/update/:id", controller.updateReturnStatus);
-router.get("/all", controller.getAllReturn);
 
 // Get returns for a specific seller
 router.get("/sellerid/:sellerId", controller.getReturnsBySeller);

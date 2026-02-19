@@ -66,29 +66,123 @@ exports.getReturnsById = async (req, res) => {
 
 exports.getAllReturn = async (req, res) => {
   try {
-    const returns = await Return.findAll();
-    if (!returns) {
-      res.status(404).json("No Return Request Submitted");
-    }
+    const returns = await Return.findAll({
+      include: [
+        {
+          model: OrderItem,
+          as: "orderItem",
+          include: [
+            { model: Product, as: "product" },
+            { model: Order, as: "order" }
+          ]
+        },
+        {
+          model: User,
+          as: "user",
+          attributes: ["name", "email"]
+        }
+      ],
+      order: [["createdAt", "DESC"]]
+    });
     res.json({ data: returns });
-  }
-  catch (err) {
-    res.json({ error: "Cannot found" })
+  } catch (err) {
+    console.error("GetAllReturn Error:", err);
+    res.status(500).json({ error: "Failed to fetch returns" });
   }
 };
-// 3️⃣ Update Return Status (Admin only)
+const sendEmail = require("../utils/sendEmail");
+
+// 3️⃣ Update Return Status (Seller/Admin)
 exports.updateReturnStatus = async (req, res) => {
   try {
     const { id } = req.params;   // returnId
-    const { status } = req.body; // Pending, Approved, Rejected, Completed
+    const { status, sellerComment } = req.body; // Pending, Approved, Rejected, Completed
 
-    const returnReq = await Return.findByPk(id);
+    const returnReq = await Return.findByPk(id, {
+      include: [
+        {
+          model: User,
+          as: "user",
+          attributes: ["email", "name"]
+        },
+        {
+          model: OrderItem,
+          as: "orderItem",
+          include: [
+            { model: Product, as: "product" },
+            { model: Order, as: "order" }
+          ]
+        }
+      ]
+    });
+
     if (!returnReq) {
       return res.status(404).json({ error: "Return request not found" });
     }
 
+    const oldStatus = returnReq.status;
+
+    // 🆕 Process Actual Refund if status is being changed to "Refund Initiated"
+    if (status === "Refund Initiated" && oldStatus !== "Refund Initiated") {
+      try {
+        const order = returnReq.orderItem?.order;
+        if (order && order.paymentMethod === "Cashfree" && order.paymentReference) {
+          const paymentController = require("./paymentController");
+
+          // 🆕 Use Order Final Amount for Refund (as displayed in My Orders)
+          const refundAmount = order.finalAmount;
+
+          console.log(`Triggering Cashfree Refund for Order ${order.id}. Amount: ${refundAmount}`);
+          const refundResult = await paymentController.processRefund(order.paymentReference, refundAmount);
+
+          if (refundResult.success) {
+            order.refundId = refundResult.refundId;
+            order.paymentStatus = "Refund Initiated";
+            await order.save();
+            console.log(`Refund successful for Return ID ${id}. Refund ID: ${refundResult.refundId}`);
+          } else {
+            return res.status(400).json({ error: "Refund failed at payment gateway" });
+          }
+        } else {
+          console.log(`Skipping Cashfree API call: Payment Method is ${order?.paymentMethod || 'Unknown'}`);
+          // If not Cashfree, we might still want to initiate refund manually, so we continue
+        }
+      } catch (refundError) {
+        console.error("Cashfree Refund Integration Error:", refundError.message);
+        return res.status(500).json({ error: `Cashfree Refund Failed: ${refundError.message}` });
+      }
+    }
+
     returnReq.status = status;
+    if (sellerComment) {
+      returnReq.sellerComment = sellerComment;
+    }
+
     await returnReq.save();
+
+    // Send Email Notification if status changed to Approved or Rejected or Refund Initiated
+    if ((status === "Approved" || status === "Rejected" || status === "Refund Initiated") && oldStatus !== status) {
+      const userEmail = returnReq.user?.email;
+      if (userEmail) {
+        const productName = returnReq.orderItem?.product?.name || "your item";
+        const subject = `Update on your Return Request for ${productName}`;
+        let statusMsg = status.toLowerCase();
+        if (status === "Refund Initiated") statusMsg = "processed for refund";
+
+        const message = `Hello ${returnReq.user.name},\n\n` +
+          `Your return request for "${productName}" (Return ID: #${id}) has been ${statusMsg}.\n\n` +
+          `${status === "Refund Initiated" ? "The refund has been initiated to your original payment method.\n\n" : ""}` +
+          `${sellerComment ? `Seller Comment: ${sellerComment}\n\n` : ""}` +
+          `You can view more details in your account under "My Orders".\n\n` +
+          `Thank you for shopping with us!`;
+
+        try {
+          await sendEmail(userEmail, subject, message);
+        } catch (mailError) {
+          console.error("Failed to send return status email:", mailError);
+        }
+      }
+    }
 
     res.json({ message: "Return status updated", return: returnReq });
   } catch (error) {

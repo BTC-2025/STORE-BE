@@ -61,6 +61,7 @@ app.use("/api/complaint", complaintRoutes);
 app.use("/api/return", returnRoutes);
 app.use("/api/payment", paymentRoutes);
 app.use("/api/coupon", require("./routes/couponRoutes"));
+app.use("/api/category", require("./routes/categoryRoutes")); // 🆕 Category Routes
 app.use("/uploads", express.static("uploads"));
 
 

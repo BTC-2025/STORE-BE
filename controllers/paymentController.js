@@ -16,7 +16,7 @@ const cashfree = new Cashfree(
 exports.createPaymentOrder = async (req, res) => {
     try {
         // Accept raw order details instead of orderId
-        const { userId, productId, quantity, totalAmount, finalAmount, discount, addressId, couponCode } = req.body;
+        const { userId, productId, quantity, totalAmount, finalAmount, discount, addressId, couponCode, taxAmount, deliveryCharge } = req.body;
 
         const user = await User.findByPk(userId);
         if (!user) return res.status(404).json({ error: "User not found" });
@@ -46,7 +46,9 @@ exports.createPaymentOrder = async (req, res) => {
                 addressId: String(addressId),
                 couponCode: String(couponCode || ""),
                 discount: String(discount),
-                totalAmount: String(totalAmount)
+                totalAmount: String(totalAmount),
+                taxAmount: String(taxAmount || 0),
+                deliveryCharge: String(deliveryCharge || 0)
             },
             order_expiry_time: dateString
         };
@@ -95,6 +97,8 @@ exports.verifyPayment = async (req, res) => {
             const addressId = tags.addressId;
             const discount = Number(tags.discount);
             const totalAmount = Number(tags.totalAmount);
+            const taxAmount = Number(tags.taxAmount || 0);
+            const deliveryCharge = Number(tags.deliveryCharge || 0);
             const finalAmount = orderDetailsResponse.data.order_amount; // Trusted amount from Cashfree
 
             // 3. Fetch Shipping Address
@@ -106,6 +110,8 @@ exports.verifyPayment = async (req, res) => {
                 userId,
                 totalAmount,
                 discount,
+                taxAmount,
+                deliveryCharge,
                 finalAmount,
                 paymentStatus: "Paid",
                 paymentMethod: "Cashfree", // Map all online payments to Schema Enum 'Cashfree'
@@ -115,12 +121,14 @@ exports.verifyPayment = async (req, res) => {
 
             // 5. Create OrderItem
             const product = await Product.findByPk(productId);
+            const discountedPrice = product ? (product.price * (1 - (product.discount || 0) / 100)) : 0;
+
             await OrderItem.create({
                 orderId: order.id,
                 productId,
                 quantity,
-                price: product ? product.price : 0,
-                totalPrice: totalAmount
+                price: discountedPrice,
+                totalPrice: discountedPrice * quantity
             });
 
             // 6. Update Stock
@@ -148,3 +156,43 @@ exports.verifyPayment = async (req, res) => {
         res.status(500).json({ error: "Payment verification failed" });
     }
 };
+
+/**
+ * Process Refund for Cashfree Payment
+ * @param {string} paymentReference - Cashfree Order ID
+ * @param {number} refundAmount - Amount to refund
+ * @returns {Promise<object>} - Refund details including refundId
+ */
+exports.processRefund = async (paymentReference, refundAmount) => {
+    try {
+        console.log(`Initiating refund for Order: ${paymentReference}, Amount: ${refundAmount}`);
+
+        // Generate unique refund ID
+        const refundId = `REFUND_${paymentReference}_${Date.now()}`;
+
+        // Prepare refund request
+        const refundRequest = {
+            refund_amount: refundAmount,
+            refund_id: refundId,
+            refund_note: "Order cancelled by customer"
+        };
+
+        // Call Cashfree Refund API
+        const response = await cashfree.PGOrderCreateRefund(paymentReference, refundRequest);
+
+        console.log("Cashfree Refund Response:", response.data);
+
+        return {
+            success: true,
+            refundId: response.data.cf_refund_id || refundId,
+            refundStatus: response.data.refund_status,
+            refundAmount: response.data.refund_amount,
+            cashfreeResponse: response.data
+        };
+
+    } catch (error) {
+        console.error("Cashfree Refund Error:", error.response ? error.response.data : error.message);
+        throw new Error(`Refund failed: ${error.response ? error.response.data.message : error.message}`);
+    }
+};
+

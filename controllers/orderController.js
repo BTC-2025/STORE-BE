@@ -33,21 +33,37 @@ exports.createOrder = async (req, res) => {
       return res.status(400).json({ error: "Cart is empty" });
     }
 
-    // 2️⃣ Calculate total
-    let totalAmount = 0;
+    // 2️⃣ Calculate total and product-level discounts
+    let originalTotalAmount = 0;
+    let productDiscounts = 0;
+
     cartItems.forEach(item => {
-      totalAmount += item.quantity * item.product.price;
+      const originalItemPrice = item.product.price;
+      const discountPercent = item.product.discount || 0;
+      const discountPerUnit = originalItemPrice * (discountPercent / 100);
+
+      originalTotalAmount += item.quantity * originalItemPrice;
+      productDiscounts += item.quantity * discountPerUnit;
     });
 
-    // Calculate discount
-    const discount = await getDiscount(totalAmount, couponCode);
-    const finalAmount = totalAmount - discount;
+    const subtotalAfterProductDiscount = originalTotalAmount - productDiscounts;
+
+    // Calculate coupon discount on top of product discounts
+    const couponDiscount = await getDiscount(subtotalAfterProductDiscount, couponCode);
+    const taxableAmount = subtotalAfterProductDiscount - couponDiscount;
+
+    const taxAmount = taxableAmount * 0.18; // 18% GST
+    const deliveryCharge = taxableAmount > 500 ? 0 : 40;
+
+    const finalAmount = taxableAmount + taxAmount + deliveryCharge;
 
     // 3️⃣ Create Order
     const order = await Order.create({
       userId,
-      totalAmount,
-      discount,
+      totalAmount: originalTotalAmount,
+      discount: productDiscounts + couponDiscount,
+      taxAmount,
+      deliveryCharge,
       finalAmount,
       paymentMethod,
       shippingAddress
@@ -55,12 +71,13 @@ exports.createOrder = async (req, res) => {
 
     // 4️⃣ Create OrderItems
     for (const item of cartItems) {
+      const discountedPrice = item.product.price * (1 - (item.product.discount || 0) / 100);
       await OrderItem.create({
         orderId: order.id,
         productId: item.productId,
         quantity: item.quantity,
-        price: item.product.price,
-        totalPrice: item.quantity * item.product.price
+        price: discountedPrice,
+        totalPrice: item.quantity * discountedPrice
       });
 
       // reduce stock
@@ -91,7 +108,10 @@ exports.getUserOrders = async (req, res) => {
         {
           model: OrderItem,
           as: 'items',
-          include: [{ model: Product, as: 'product' }]
+          include: [
+            { model: Product, as: 'product' },
+            { model: require("../models/Return"), as: "returns" }
+          ]
         }
       ],
       order: [['createdAt', 'DESC']]
@@ -240,7 +260,28 @@ exports.getOrderItemById = async (req, res) => {
   try {
     const { id } = req.params;
     const orderItem = await OrderItem.findByPk(id, {
-      include: [{ model: Product, as: 'product' }]
+      include: [
+        {
+          model: Product,
+          as: 'product'
+        },
+        {
+          model: Order,
+          as: 'order',
+          attributes: ["id", "totalAmount", "finalAmount", "taxAmount", "deliveryCharge", "discount", "createdAt", "userId", "status", "paymentStatus", "paymentMethod", "shippingAddress"],
+          include: [
+            {
+              model: require("../models/User"),
+              as: "user",
+              attributes: ["id", "name", "email", "phoneNumber"]
+            },
+            {
+              model: require("../models/Return"),
+              as: "returns"
+            }
+          ]
+        }
+      ]
     });
 
     if (!orderItem) {
@@ -271,9 +312,18 @@ exports.buyNow = async (req, res) => {
     }
 
     // ✅ Price calculation
-    let totalAmount = product.price * quantity;
-    const discount = await getDiscount(totalAmount, couponCode);
-    const finalAmount = totalAmount - discount;
+    const productDiscountAmount = product.price * (product.discount / 100);
+    const discountedUnitPrice = product.price - productDiscountAmount;
+    const subtotal = discountedUnitPrice * quantity;
+
+    // Apply coupon on discounted subtotal
+    const couponDiscount = await getDiscount(subtotal, couponCode);
+    const taxableAmount = subtotal - couponDiscount;
+
+    const taxAmount = taxableAmount * 0.18; // 18% GST
+    const deliveryCharge = taxableAmount > 500 ? 0 : 40;
+
+    const finalAmount = taxableAmount + taxAmount + deliveryCharge;
 
     // 🔴 FOR ONLINE PAYMENT (Cashfree): DO NOT CREATE ORDER YET
     if (paymentMethod === "Cashfree" || paymentMethod === "Online") {
@@ -283,13 +333,15 @@ exports.buyNow = async (req, res) => {
           userId,
           productId,
           quantity,
-          totalAmount,
-          discount,
+          totalAmount: product.price * quantity, // Original total
+          discount: productDiscountAmount * quantity + couponDiscount, // Combined discount
+          taxAmount,
+          deliveryCharge,
           finalAmount,
           paymentMethod,
           shippingAddress,
           couponCode,
-          stock: product.stock // passing stock for double check if needed
+          stock: product.stock
         }
       });
     }
@@ -297,8 +349,10 @@ exports.buyNow = async (req, res) => {
     // ✅ FOR COD / WALLET: Create Order Immediately
     const order = await Order.create({
       userId,
-      totalAmount,
-      discount,
+      totalAmount: product.price * quantity,
+      discount: productDiscountAmount * quantity + couponDiscount,
+      taxAmount,
+      deliveryCharge,
       finalAmount,
       paymentMethod,
       shippingAddress
@@ -309,8 +363,8 @@ exports.buyNow = async (req, res) => {
       orderId: order.id,
       productId,
       quantity,
-      price: product.price,
-      totalPrice: totalAmount
+      price: discountedUnitPrice,
+      totalPrice: subtotal
     });
 
     // ✅ Update product stock
@@ -330,8 +384,12 @@ exports.getAllOrders = async (req, res) => {
   try {
     const orders = await Order.findAll({
       include: [
-        { model: require("../models/User"), as: "user", attributes: ["name", "email"] },
-        { model: OrderItem, as: "items" }
+        { model: require("../models/User"), as: "user", attributes: ["name", "email", "phoneNumber"] },
+        {
+          model: OrderItem,
+          as: "items",
+          include: [{ model: Product, as: "product" }]
+        }
       ],
       order: [["createdAt", "DESC"]]
     });
